@@ -1,0 +1,80 @@
+version: "3.9"
+
+services:
+  # ─── PostgreSQL Database ─────────────────────
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: rakconnect
+      POSTGRES_USER: rakadmin
+      POSTGRES_PASSWORD: rakconnect_dev_2024
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rakadmin -d rakconnect"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ─── Backend API ─────────────────────────────
+  api:
+    build: ./backend
+    ports:
+      - "8080:8080"
+    environment:
+      DATABASE_URL: postgresql+asyncpg://rakadmin:rakconnect_dev_2024@db:5432/rakconnect
+      LLM_BASE_URL: http://llm:8000/v1
+      LLM_MODEL: meta-llama/Meta-Llama-3.1-8B-Instruct
+      EMBEDDING_MODE: local
+      EMBEDDING_MODEL: BAAI/bge-large-en-v1.5
+      UPLOAD_DIR: /app/uploads
+      FAISS_INDEX_DIR: /app/faiss_index
+      CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+    volumes:
+      - uploads:/app/uploads
+      - faiss_data:/app/faiss_index
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ─── Self-Hosted LLM (vLLM) ─────────────────
+  # For local dev: use a small model (8B)
+  # For production: use 70B on GPU instance
+  llm:
+    image: vllm/vllm-openai:latest
+    ports:
+      - "8000:8000"
+    environment:
+      HUGGING_FACE_HUB_TOKEN: "${HF_TOKEN}"
+    command: >
+      --model meta-llama/Meta-Llama-3.1-8B-Instruct
+      --max-model-len 4096
+      --port 8000
+      --host 0.0.0.0
+    # Uncomment for GPU support:
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: 1
+    #           capabilities: [gpu]
+
+  # ─── Frontend (dev server) ───────────────────
+  frontend:
+    image: node:20-alpine
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./frontend:/app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0 --port 3000"
+    environment:
+      VITE_API_URL: http://localhost:8080
+
+volumes:
+  pgdata:
+  uploads:
+  faiss_data:
